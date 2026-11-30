@@ -1,26 +1,20 @@
 <img src="/src/icons/xeria.jpg" width="200" height="200">
 
-Another newbie Minecraft Launcher!
-Was written fully on Python, designed to just work without any advanced/extended interface or functions.
+Fair Minecraft Launcher. Too fair.
+Was written on Python, designed to just work without any advanced/extended interface or functions.
+Written on Python, no advanced functions.
 
 Why exactly Xeria Launcher?
-- the simpliest interface
-- fully auto Java installations
-- supports licensed and cracked accounts
-- supports .mrpack and .xeriapack imports and exports
-- supports various OSes
+Why would you choose Xeria Launcher?
+- Great on low-end devices
+- Supports both online and offline accounts
+- Optimizations for exactly your pc
+- .mrpack, .xeriapack
+- FREE software
 
-Supported OSes:
-Linux:                                           Windows:
-Debian                                           Windows 11
-Arch                                             Windows 10
-Ubuntu                                           Windows 8
-Alpine                                           Windows 7 x64
-Void                                             Windows 7 (??)
-Gentoo
-Slackware (?)
+Why would you not choose Xeria Launcher?
+- Newbie project
+- Vibecoded
+- No Mac support
 
-MacOS:
-None yet!
-
-So, what are you waiting for? Feel free to [try it out](https://github.com/xenexx-arch/Xeria-Launcher/releases).
+If you want to, feel free to [try it out](https://github.com/xenexx-arch/Xeria-Launcher/releases).
