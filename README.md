@@ -1,10 +1,8 @@
 <img src="/src/icons/xeria.jpg" width="200" height="200">
 
 Fair Minecraft Launcher. Too fair.
-Was written on Python, designed to just work without any advanced/extended interface or functions.
 Written on Python, no advanced functions.
 
-Why exactly Xeria Launcher?
 Why would you choose Xeria Launcher?
 - Great on low-end devices
 - Supports both online and offline accounts
