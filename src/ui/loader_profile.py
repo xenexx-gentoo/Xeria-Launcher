@@ -11,16 +11,14 @@ from ui.loader_icons import loader_icon_sync, fetch_loader_icon
 
 
 def load_profiles_for_window(win):
-    """Populate win.plist with one _InstanceRow per profile.
-
-    Reads Profile.load_all() for profiles stored under PROFILES_DIR,
-    plus any non-LabyMod, non-loader Minecraft version directories
-    found under MC_ROOT/versions. LabyMod profiles are added
-    separately by ui.labymod_builder.
-    """
     from ui.main_window import _InstanceRow
 
     versions_dir = MC_ROOT / "versions"
+
+    prev_name = None
+    cur = getattr(win, "current_profile", None)
+    if cur is not None:
+        prev_name = getattr(cur, "name", None)
 
     win.plist.blockSignals(True)
     win.plist.clear()
@@ -122,7 +120,13 @@ def load_profiles_for_window(win):
                     win._apply_loader_icon(name, ic))
 
     if win.profiles:
-        win.plist.setCurrentRow(0)
+        row = 0
+        if prev_name:
+            for i, p in enumerate(win._row_map):
+                if p.name == prev_name:
+                    row = i
+                    break
+        win.plist.setCurrentRow(row)
     else:
         win.current_profile = None
         win._update_card()

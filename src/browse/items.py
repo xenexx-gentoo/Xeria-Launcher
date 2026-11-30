@@ -80,6 +80,7 @@ class ItemsDialog(BrowseBase):
     def _switch_tab(self, index):
         self.mode_stack.setCurrentIndex(index)
         self.search.setVisible(index == 0)
+        self.filter_bar.setVisible(index == 0)
         self.detail.setVisible(index == 0)
         self.bottom_widget.setVisible(index == 0)
 
@@ -95,13 +96,13 @@ class ItemsDialog(BrowseBase):
         active = (
             f"QPushButton{{background:{glass_accent(180)};"
             f"color:{theme.accent_text()};"
-            f"padding:0 16px;border-radius:6px;border:none;"
+            f"padding:0 16px;border-radius:0px;border:none;"
             f"font-family:'{theme.UI_FONT}';font-size:9pt;"
             f"font-weight:400;outline:none;}}"
         )
         inactive = (
             f"QPushButton{{background:transparent;color:{theme.GRAY};"
-            f"padding:0 16px;border-radius:6px;border:none;"
+            f"padding:0 16px;border-radius:0px;border:none;"
             f"font-family:'{theme.UI_FONT}';font-size:9pt;outline:none;}}"
             f"QPushButton:hover{{background:{glass_soft(80)};"
             f"color:{theme.FG};}}"
@@ -146,7 +147,17 @@ class ItemsDialog(BrowseBase):
             },
         )
 
-    def pick_download(self, hit):
+    def _version_filter(self):
+        f = {}
+        if self.profile.version:
+            f["game_versions"] = [self.profile.version]
+        if self._kind == "mod":
+            loader = (self.profile.loader or "vanilla").lower()
+            if loader != "vanilla":
+                f["loaders"] = [loader]
+        return f
+
+    def pick_download(self, hit, version_id=None):
         loader = None
         if self._kind == "mod":
             loader = (self.profile.loader or "vanilla").lower()
@@ -155,9 +166,19 @@ class ItemsDialog(BrowseBase):
             self.profile.version,
             KIND_CONFIG[self._kind]["project_type"],
             loader,
+            version_id,
         )
 
     def _on_install_finished(self, path):
+        if not hasattr(self, "_rescan_timer"):
+            from PyQt6.QtCore import QTimer
+            self._rescan_timer = QTimer(self)
+            self._rescan_timer.setSingleShot(True)
+            self._rescan_timer.setInterval(400)
+            self._rescan_timer.timeout.connect(self._do_rescan)
+        self._rescan_timer.start()
+
+    def _do_rescan(self):
         try:
             self.control_tab.refresh_from_disk()
         except Exception as e:  # noqa: BLE001

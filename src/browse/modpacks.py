@@ -33,6 +33,7 @@ class ModpackSearchDialog(BrowseBase):
         self.result = None
         self._mc_version = ""
         self._forced_loader = self.KNOWN_LOADERS[0]
+        self._version_choice = False
         super().__init__(parent, _DummyProfile(), log_fn or (lambda t, m: None))
         self.setWindowTitle(translate.t("title.modpacks"))
         self._build_version_picker()
@@ -170,8 +171,8 @@ class ModpackSearchDialog(BrowseBase):
     def folder_name(self):
         return "modpacks"
 
-    def pick_download(self, hit):
-        picked = modrinth.pick_modpack_file(hit["id"])
+    def pick_download(self, hit, version_id=None):
+        picked = modrinth.pick_modpack_file(hit["id"], version_id)
         if not picked:
             return None
         url, filename, _ver = picked
@@ -197,7 +198,6 @@ class ModpackSearchDialog(BrowseBase):
         return self._mc_version
 
     def selected_loader(self):
-        # Always a concrete loader now; "" is never returned.
         return self._forced_loader
 
 

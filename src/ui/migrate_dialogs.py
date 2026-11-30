@@ -56,7 +56,7 @@ class MigrateDialog(TranslucentDialog):
             dialog_shell_style() + f"QLabel{{background:transparent;color:{theme.FG};"
             f"font-family:'{theme.UI_FONT}'}}"
             f"QListWidget{{background:{theme.BG3};color:{theme.FG};"
-            f"outline:0;padding:0;border-radius:8px}}"
+            f"outline:0;padding:0;border-radius:0px}}"
             f"QListWidget::item{{padding:6px;"
             f"border-bottom:1px solid {theme.BG2}}}"
             f"QCheckBox{{background:transparent;color:{theme.FG};"
@@ -95,7 +95,7 @@ class MigrateDialog(TranslucentDialog):
         self.loader_lbl = QLabel("-")
         self.loader_lbl.setStyleSheet(
             f"color:{theme.FG};background:{theme.BG3};padding:6px;"
-            f"border-radius:8px;font-family:'{theme.UI_FONT}'"
+            f"border-radius:0px;font-family:'{theme.UI_FONT}'"
         )
         grid.addWidget(self.loader_lbl, 2, 1, 1, 2)
 
@@ -103,7 +103,7 @@ class MigrateDialog(TranslucentDialog):
         self.ram_lbl = QLabel("-")
         self.ram_lbl.setStyleSheet(
             f"color:{theme.FG};background:{theme.BG3};padding:6px;"
-            f"border-radius:8px;font-family:'{theme.UI_FONT}'"
+            f"border-radius:0px;font-family:'{theme.UI_FONT}'"
         )
         grid.addWidget(self.ram_lbl, 3, 1, 1, 2)
 
@@ -117,7 +117,7 @@ class MigrateDialog(TranslucentDialog):
         self.warn_lbl = QLabel("")
         self.warn_lbl.setStyleSheet(
             f"color:{theme.YELLOW};font-size:9pt;padding:8px;"
-            f"background:{theme.BG3};border-radius:8px"
+            f"background:{theme.BG3};border-radius:0px"
         )
         self.warn_lbl.setWordWrap(True)
         v.addWidget(self.warn_lbl)
@@ -132,7 +132,7 @@ class MigrateDialog(TranslucentDialog):
         v.addWidget(self.check_list, 1)
 
         misc = QFrame()
-        misc.setStyleSheet(f"QFrame{{background:{theme.BG3};border-radius:8px}}")
+        misc.setStyleSheet(f"QFrame{{background:{theme.BG3};border-radius:0px}}")
         ml = QHBoxLayout(misc)
         ml.setContentsMargins(10, 8, 10, 8)
         ml.setSpacing(14)
@@ -152,7 +152,7 @@ class MigrateDialog(TranslucentDialog):
         cancel.setDefault(False)
         cancel.setStyleSheet(
             f"QPushButton{{background:{theme.BG3};color:{theme.FG};"
-            f"padding:8px 20px;border-radius:8px;"
+            f"padding:8px 20px;border-radius:0px;"
             f"font-family:'{theme.UI_FONT}'}}"
             f"QPushButton:hover{{background:{theme.BORDER}}}"
         )
@@ -166,7 +166,7 @@ class MigrateDialog(TranslucentDialog):
         self.migrate_btn.setStyleSheet(
             f"QPushButton{{background:{theme.ACCENT};"
             f"color:{theme.on_accent()};"
-            f"padding:8px 24px;font-weight:bold;border-radius:8px;"
+            f"padding:8px 24px;font-weight:bold;border-radius:0px;"
             f"font-family:'{theme.UI_FONT}'}}"
             f"QPushButton:hover{{background:{theme.ACCENT2}}}"
             f"QPushButton:disabled{{background:{theme.BG3};"

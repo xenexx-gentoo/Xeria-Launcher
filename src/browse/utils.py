@@ -36,7 +36,7 @@ def make_placeholder(size=ICON_SIZE):
     p = QPainter(pm)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
     path = QPainterPath()
-    path.addRoundedRect(0, 0, size, size, 4, 4)
+    path.addRect(0, 0, size, size)
     p.fillPath(path, QColor(theme.BG3))
     p.setPen(QColor(theme.GRAY))
     p.drawText(pm.rect(), Qt.AlignmentFlag.AlignCenter, "?")
@@ -82,6 +82,30 @@ def decode_screenshot(data):
     return None
 
 
+_ALPHA_TABLE = bytes(1 if i > 8 else 0 for i in range(256))
+
+
+def _alpha_bbox(buf, w, h, bpl):
+    alpha = bytes(buf[3::4]) if bpl == w * 4 else b"".join(
+        bytes(buf[y * bpl + 3:y * bpl + w * 4:4]) for y in range(h))
+    mask = alpha.translate(_ALPHA_TABLE)
+    minx, miny, maxx, maxy = w, h, -1, -1
+    for y in range(h):
+        row = mask[y * w:(y + 1) * w]
+        first = row.find(1)
+        if first < 0:
+            continue
+        last = row.rfind(1)
+        if y < miny:
+            miny = y
+        maxy = y
+        if first < minx:
+            minx = first
+        if last > maxx:
+            maxx = last
+    return minx, miny, maxx, maxy
+
+
 def crop_alpha_bbox(pm):
     if pm is None or pm.isNull():
         return pm
@@ -91,17 +115,8 @@ def crop_alpha_bbox(pm):
         return pm
     ptr = img.bits()
     ptr.setsize(img.sizeInBytes())
-    buf = bytes(ptr)
-    bpl = img.bytesPerLine()
-    minx, miny, maxx, maxy = w, h, -1, -1
-    for y in range(h):
-        row = y * bpl
-        for x in range(w):
-            if buf[row + x * 4 + 3] > 8:
-                if x < minx: minx = x
-                if y < miny: miny = y
-                if x > maxx: maxx = x
-                if y > maxy: maxy = y
+    minx, miny, maxx, maxy = _alpha_bbox(
+        bytes(ptr), w, h, img.bytesPerLine())
     if maxx < 0:
         return pm
     return pm.copy(minx, miny, maxx - minx + 1, maxy - miny + 1)

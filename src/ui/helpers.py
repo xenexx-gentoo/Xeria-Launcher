@@ -46,7 +46,7 @@ LOADER_ICON = {
 
 
 class TranslucentDialog(QDialog):
-    RADIUS = 14
+    RADIUS = 0
     BLUR_RADIUS = 12
     TINT_ALPHA = 70
     BLUR_HALFSCALE = True
@@ -282,6 +282,19 @@ def glass_accent2(alpha=170):
     return _alpha(theme.ACCENT2, alpha)
 
 
+def flat_soft(alpha=100):
+    s = (theme.BG3 or "#000000").lstrip("#")
+    b = (theme.BG or "#000000").lstrip("#")
+    try:
+        f = [int(s[i:i + 2], 16) for i in (0, 2, 4)]
+        k = [int(b[i:i + 2], 16) for i in (0, 2, 4)]
+    except Exception:  # noqa: BLE001
+        return theme.BG3
+    a = max(0, min(255, int(alpha))) / 255.0
+    r = [round(f[i] * a + k[i] * (1 - a)) for i in range(3)]
+    return "#%02x%02x%02x" % tuple(r)
+
+
 def glass_border(alpha=45):
     return _alpha(theme.FG, alpha)
 
@@ -289,7 +302,7 @@ def glass_border(alpha=45):
 def s_icon_btn(bg, fg, hover, size=32):
     return (
         f"QPushButton{{background:{bg};color:{fg};"
-        f"border:0px solid transparent;border-radius:8px;"
+        f"border:0px solid transparent;border-radius:0px;"
         f"min-width:{size}px;min-height:{size}px;"
         f"max-width:{size}px;max-height:{size}px;padding:0;"
         f"outline:none;}}"
@@ -306,7 +319,7 @@ def s_plus_btn(size=36):
     pressed = glass_accent2(230)
     return (
         f"QPushButton{{background:{fill};color:{fg};"
-        f"border:1px solid {glass_border(40)};border-radius:10px;"
+        f"border:1px solid {glass_border(40)};border-radius:0px;"
         f"font-size:16pt;font-weight:400;"
         f"min-width:{size}px;max-width:{size}px;"
         f"min-height:{size}px;max-height:{size}px;"
@@ -327,7 +340,7 @@ def s_btn(bg, fg, hover):
 
     return (
         f"QPushButton{{background:{bg};color:{fg};"
-        f"border:1px solid {glass_border(35)};border-radius:8px;"
+        f"border:1px solid {glass_border(35)};border-radius:0px;"
         f'padding:8px 16px;font-family:"{theme.UI_FONT}";'
         f"font-weight: 400;"
         f"outline:none;}}"
@@ -340,7 +353,7 @@ def s_btn_accent():
     fg = _accent_text()
     return (
         f"QPushButton{{background:{glass_accent(180)};color:{fg};"
-        f"border:1px solid {glass_accent2(220)};border-radius:8px;"
+        f"border:1px solid {glass_accent2(220)};border-radius:0px;"
         f"padding:9px 22px;font-weight:400;"
         f'font-family:"{theme.UI_FONT}";outline:none;}}'
         f"QPushButton:hover{{background:{glass_accent2(230)};}}"
@@ -349,17 +362,13 @@ def s_btn_accent():
 
 
 def s_btn_launch():
-    fg = _accent_text()
-    fill = glass_accent(130)
-    hover = glass_accent2(190)
-    pressed = glass_accent2(230)
     return (
-        f"QPushButton{{background:{fill};color:{fg};"
-        f"border:1px solid {glass_border(40)};border-radius:10px;"
+        f"QPushButton{{background:{glass_soft(100)};color:{theme.FG};"
+        f"border:1px solid {glass_border(30)};border-radius:0px;"
         f"font-weight:400;font-size:11pt;"
         f'padding:0 22px;font-family:"{theme.UI_FONT}";outline:none;}}'
-        f"QPushButton:hover{{background:{hover};}}"
-        f"QPushButton:pressed{{background:{pressed};}}"
+        f"QPushButton:hover{{background:{glass_soft(160)};}}"
+        f"QPushButton:pressed{{background:{glass_soft(200)};}}"
         f"QPushButton:focus{{outline:none;}}"
     )
 
@@ -369,23 +378,21 @@ def s_btn_stop():
 
 
 def s_btn_set():
-    fg = _accent_text()
-    fill = glass_accent(130)
-    hover = glass_accent2(190)
     return (
-        f"QPushButton{{background:{fill};color:{fg};"
-        f"border:1px solid {glass_border(40)};border-radius:10px;"
+        f"QPushButton{{background:{glass_soft(100)};color:{theme.FG};"
+        f"border:1px solid {glass_border(30)};border-radius:0px;"
         f"font-size:10pt;font-weight:400;"
         f"padding: 0px;text-align: center;outline:none;}}"
         f"QPushButton::menu-indicator{{image:none;width:0px;}}"
-        f"QPushButton:hover{{background:{hover};}}"
+        f"QPushButton:hover{{background:{glass_soft(160)};}}"
+        f"QPushButton:pressed{{background:{glass_soft(200)};}}"
     )
 
 
 def s_glass_btn_neutral():
     return (
         f"QPushButton{{background:{glass_soft(120)};"
-        f"color:{theme.FG};padding:8px 16px;border-radius:8px;"
+        f"color:{theme.FG};padding:8px 16px;border-radius:0px;"
         f"border:1px solid {glass_border(35)};outline:none;"
         f'font-family:"{theme.UI_FONT}";font-size:10pt;}}'
         f"QPushButton:hover{{background:{glass_soft(180)};}}"
@@ -396,11 +403,11 @@ def s_glass_btn_neutral():
 def s_glass_list():
     return (
         f"QListWidget{{background:{glass_soft(80)};"
-        f"color:{theme.FG};padding:0;border-radius:8px;"
+        f"color:{theme.FG};padding:0;border-radius:0px;"
         f"border:1px solid {glass_border(30)};outline:0}}"
         f"QListWidget:focus{{outline:none;}}"
         f"QListWidget::item{{padding:0;outline:none;"
-        f"border-radius:6px;}}"
+        f"border-radius:0px;}}"
         f"QListWidget::item:focus{{outline:none;"
         f"background:transparent;}}"
         f"QListWidget::item:selected{{background:{glass_accent(90)};"
@@ -415,7 +422,7 @@ def s_glass_entry():
         f"QLineEdit{{background:{glass_soft(100)};"
         f"color:{theme.FG};"
         f"border:1px solid {glass_border(30)};"
-        f"border-radius:8px;padding:8px 10px;"
+        f"border-radius:0px;padding:8px 10px;"
         f'font-family:"{theme.UI_FONT}";font-size:10pt}}'
         f"QLineEdit:focus{{outline:none;"
         f"border:1px solid {glass_accent(180)};}}"
@@ -427,7 +434,7 @@ def s_glass_textedit():
         f"QPlainTextEdit{{background:{glass_soft(100)};"
         f"color:{theme.FG};"
         f"border:1px solid {glass_border(30)};"
-        f"border-radius:8px;padding:8px;"
+        f"border-radius:0px;padding:8px;"
         f'font-family:"{theme.MONO_FONT}";font-size:9pt}}'
         f"QPlainTextEdit:focus{{outline:none;"
         f"border:1px solid {glass_accent(180)};}}"
@@ -438,7 +445,7 @@ def s_glass_panel():
     return (
         f"QFrame{{background:{glass_panel(110)};"
         f"border:1px solid {glass_border(25)};"
-        f"border-radius:10px;}}"
+        f"border-radius:0px;}}"
     )
 
 
@@ -450,8 +457,8 @@ def s_popup_menu():
     return (
         f"QMenu{{background:{bg};"
         f"color:{fg};"
-        f"border:1px solid {brd};border-radius:8px;padding:6px}}"
-        f"QMenu::item{{padding:6px 20px 6px 12px;border-radius:6px;"
+        f"border:1px solid {brd};border-radius:0px;padding:6px}}"
+        f"QMenu::item{{padding:6px 20px 6px 12px;border-radius:0px;"
         f"color:{fg};}}"
         f"QMenu::item:selected{{background:{hover};color:{fg};}}"
         f"QMenu::item:disabled{{color:{theme.GRAY};}}"
@@ -461,7 +468,7 @@ def s_popup_menu():
 
 
 def s_combo_popup():
-    bg = theme.popup_bg()
+    bg = flat_soft(100)
     hover = theme.popup_hover()
     fg = theme.popup_fg()
     return (
@@ -482,7 +489,7 @@ def s_entry():
         f"QLineEdit{{background:{glass_soft(100)};"
         f"color:{theme.FG};"
         f"border:1px solid {glass_border(30)};"
-        f"border-radius:8px;padding:8px 10px;"
+        f"border-radius:0px;padding:8px 10px;"
         f'font-family:"{theme.UI_FONT}";font-size:10pt}}'
         f"QLineEdit:focus{{outline:none;"
         f"border:1px solid {glass_accent(180)};}}"
@@ -494,7 +501,7 @@ def s_combo():
         f"QComboBox{{background:{glass_soft(100)};"
         f"color:{theme.FG};"
         f"border:1px solid {glass_border(30)};"
-        f"border-radius:8px;padding:6px 10px;"
+        f"border-radius:0px;padding:6px 10px;"
         f'font-family:"{theme.UI_FONT}";font-size:10pt}}'
         f"QComboBox::drop-down{{border:none;width:20px}}"
         + s_combo_popup()
@@ -512,7 +519,7 @@ def s_spin():
         f"QSpinBox{{background:{glass_soft(100)};"
         f"color:{theme.FG};"
         f"border:1px solid {glass_border(30)};"
-        f"border-radius:8px;padding:6px 10px;"
+        f"border-radius:0px;padding:6px 10px;"
         f'font-family:"{theme.UI_FONT}";font-size:10pt}}'
         f"QSpinBox:focus{{outline:none;}}"
     )
@@ -521,11 +528,10 @@ def s_spin():
 def s_tabs():
     return (
         f"QTabWidget::pane{{border:none;background:transparent}}"
-        f"QTabBar::tab{{background:transparent;color:{theme.FG};"
+        f"QTabBar::tab{{background:transparent;color:{theme.GRAY};"
         f"padding:7px 6px;border:none;margin-right:10;"
         f'font-family:"{theme.UI_FONT}";font-size:9pt;outline:none;}}'
-        f"QTabBar::tab:selected{{color:{theme.FG};"
-        f"border-bottom:1px solid {theme.ACCENT};outline:none;}}"
+        f"QTabBar::tab:selected{{color:{theme.FG};border:none;outline:none;}}"
         f"QTabBar::tab:hover{{color:{theme.FG};outline:none;}}"
         f"QTabBar::tab:focus{{outline:none;}}"
     )

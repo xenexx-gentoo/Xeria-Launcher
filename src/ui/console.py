@@ -128,28 +128,7 @@ class Console(QPlainTextEdit):
             else (theme.YELLOW if tag == "warn" else theme.FG)
         )
 
-        prefix = ""
-        if tag in (
-            "ok",
-            "error",
-            "warn",
-            "sys",
-            "net",
-            "java",
-            "mc",
-            "py",
-            "pip",
-            "fs",
-            "venv",
-        ):
-            tag_color = theme.ACCENT if tag in ("ok", "sys", "net") else color
-            prefix = (
-                f'<span style="color:{tag_color};'
-                f'font-weight:400;letter-spacing:0.5px">'
-                f"[{self._esc(tag)}] </span>"
-            )
-
-        self._write(f'{prefix}<span style="color:{color}">{self._esc(msg)}</span>')
+        self._write(f'<span style="color:{color}">{self._esc(msg)}</span>')
         self._last_progress = False
 
     def _progress(self, label, cur, total, speed):

@@ -237,7 +237,7 @@ class _NoTintDelegate(QStyledItemDelegate):
             accent_col = QColor(theme.ACCENT)
             accent_col.setAlpha(60 if selected else 30)
             painter.setBrush(accent_col)
-            painter.drawRoundedRect(rect.adjusted(2, 2, -2, -2), 8, 8)
+            painter.drawRect(rect.adjusted(2, 2, -2, -2))
 
         painter.restore()
 
@@ -502,7 +502,7 @@ class MainWindow(ParticleOverlayMixin, QMainWindow):
         self.left.setAutoFillBackground(False)
         self.left.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.left.setStyleSheet(
-            f"QFrame{{background:{theme.panel_bg(245)};border-radius:12px}}"
+            f"QFrame{{background:{theme.panel_bg(245)};border-radius:0px}}"
         )
         ll = QVBoxLayout(self.left)
         ll.setContentsMargins(14, 12, 14, 12)
@@ -571,7 +571,7 @@ class MainWindow(ParticleOverlayMixin, QMainWindow):
             f"QListWidget{{background:transparent;color:{theme.FG};"
             f"padding:0;border:none;}}"
             f"QListWidget::item{{padding:0;padding-left:0;margin:0;"
-            f"border:none;border-radius:8px;}}"
+            f"border:none;border-radius:0px;}}"
         )
         pal = self.plist.palette()
         accent_col = QColor(theme.ACCENT)
@@ -608,7 +608,7 @@ class MainWindow(ParticleOverlayMixin, QMainWindow):
         self.card.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.card.setStyleSheet(
-            f"QFrame{{background:{theme.panel_bg(235)};border-radius:14px}}"
+            f"QFrame{{background:{theme.panel_bg(235)};border-radius:0px}}"
         )
         cl = QVBoxLayout(self.card)
         cl.setContentsMargins(16, 8, 16, 6)
@@ -631,7 +631,7 @@ class MainWindow(ParticleOverlayMixin, QMainWindow):
         self.console_frame.setAutoFillBackground(False)
         self.console_frame.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.console_frame.setStyleSheet(
-            f"QFrame{{background:{theme.panel_dim(180)};border-radius:14px}}"
+            f"QFrame{{background:{theme.panel_dim(180)};border-radius:0px}}"
         )
         cfl = QVBoxLayout(self.console_frame)
         cfl.setContentsMargins(16, 8, 16, 8)
@@ -818,13 +818,13 @@ class MainWindow(ParticleOverlayMixin, QMainWindow):
 
         app.setStyleSheet(
             f"QToolTip{{background:{_theme.BG2};color:{_theme.FG};"
-            f"border-radius:6px;padding:6px}}"
+            f"border-radius:0px;padding:6px}}"
             f"QScrollBar:vertical{{background:transparent;width:10px;margin:0}}"
             f"QScrollBar:horizontal{{background:transparent;height:10px;margin:0}}"
             f"QScrollBar::handle:vertical{{background:{_theme.BG3};"
-            f"min-height:24px;border-radius:5px}}"
+            f"min-height:24px;border-radius:0px}}"
             f"QScrollBar::handle:horizontal{{background:{_theme.BG3};"
-            f"min-width:24px;border-radius:5px}}"
+            f"min-width:24px;border-radius:0px}}"
             f"QScrollBar::handle:hover{{background:{_theme.BORDER}}}"
             f"QScrollBar::add-line,QScrollBar::sub-line{{width:0;height:0;"
             f"background:transparent}}"
@@ -856,7 +856,7 @@ class MainWindow(ParticleOverlayMixin, QMainWindow):
         self.title_lbl.setStyleSheet(self._title_css(_theme))
 
         self.left.setStyleSheet(
-            f"QFrame{{background:{_theme.panel_bg(245)};border-radius:12px}}"
+            f"QFrame{{background:{_theme.panel_bg(245)};border-radius:0px}}"
         )
         self.instances_lbl.setStyleSheet(
             f"background:transparent;color:{_theme.FG};"
@@ -871,7 +871,7 @@ class MainWindow(ParticleOverlayMixin, QMainWindow):
             f"QListWidget{{background:transparent;color:{_theme.FG};"
             f"padding:0;border:none;}}"
             f"QListWidget::item{{padding:0;padding-left:0;margin:0;"
-            f"border:none;border-radius:8px;}}"
+            f"border:none;border-radius:0px;}}"
         )
         self.plist.viewport().setContentsMargins(0, 0, 0, 0)
         pal = self.plist.palette()
@@ -899,10 +899,10 @@ class MainWindow(ParticleOverlayMixin, QMainWindow):
 
         self.inst_view.setStyleSheet("QWidget{background:transparent;}")
         self.card.setStyleSheet(
-            f"QFrame{{background:{_theme.panel_bg(235)};border-radius:14px}}"
+            f"QFrame{{background:{_theme.panel_bg(235)};border-radius:0px}}"
         )
         self.console_frame.setStyleSheet(
-            f"QFrame{{background:{_theme.panel_dim(180)};border-radius:14px}}"
+            f"QFrame{{background:{_theme.panel_dim(180)};border-radius:0px}}"
         )
         if hasattr(self.console, "restyle"):
             self.console.restyle()
@@ -1111,6 +1111,9 @@ class MainWindow(ParticleOverlayMixin, QMainWindow):
                     with contextlib.suppress(Exception):
                         f.unlink()
 
+        _cur = getattr(self, "current_profile", None)
+        _prev_name = getattr(_cur, "name", None) if _cur is not None else None
+
         self.plist.blockSignals(True)
         self.plist.clear()
         self.plist.setSpacing(self.ROW_GAP)
@@ -1221,7 +1224,13 @@ class MainWindow(ParticleOverlayMixin, QMainWindow):
                 fetch_loader_icon(loader, self._apply_loader_icon)
 
         if self.profiles:
-            self.plist.setCurrentRow(0)
+            _row = 0
+            if _prev_name:
+                for _i, _p in enumerate(self._row_map):
+                    if _p.name == _prev_name:
+                        _row = _i
+                        break
+            self.plist.setCurrentRow(_row)
         else:
             self.current_profile = None
             self._update_card()

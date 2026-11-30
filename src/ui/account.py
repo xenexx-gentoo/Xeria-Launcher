@@ -39,7 +39,7 @@ class _AccountItemDelegate(QStyledItemDelegate):
             accent_col = QColor(theme.ACCENT)
             accent_col.setAlpha(60 if selected else 30)
             painter.setBrush(accent_col)
-            painter.drawRoundedRect(row, 8, 8)
+            painter.drawRect(row)
 
         text = index.data(Qt.ItemDataRole.DisplayRole) or ""
         if text:
@@ -87,7 +87,7 @@ class AccountView(QWidget):
         self.header.setAutoFillBackground(False)
         self.header.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.header.setStyleSheet(
-            f"QFrame{{background:{theme.panel_glass(220)};border-radius:12px}}"
+            f"QFrame{{background:{theme.panel_glass(220)};border-radius:0px}}"
         )
         hdr = QHBoxLayout(self.header)
         hdr.setContentsMargins(14, 12, 14, 12)
@@ -117,7 +117,7 @@ class AccountView(QWidget):
         self.list_frame.setAutoFillBackground(False)
         self.list_frame.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.list_frame.setStyleSheet(
-            f"QFrame{{background:{theme.panel_glass(210)};border-radius:12px}}"
+            f"QFrame{{background:{theme.panel_glass(210)};border-radius:0px}}"
         )
         lf = QVBoxLayout(self.list_frame)
         lf.setContentsMargins(10, 10, 10, 10)
@@ -178,10 +178,10 @@ class AccountView(QWidget):
 
     def restyle(self):
         self.header.setStyleSheet(
-            f"QFrame{{background:{theme.panel_glass(220)};border-radius:12px}}"
+            f"QFrame{{background:{theme.panel_glass(220)};border-radius:0px}}"
         )
         self.list_frame.setStyleSheet(
-            f"QFrame{{background:{theme.panel_glass(210)};border-radius:12px}}"
+            f"QFrame{{background:{theme.panel_glass(210)};border-radius:0px}}"
         )
         self.list.setStyleSheet(
             f"QListWidget{{background:transparent;color:{theme.FG};"

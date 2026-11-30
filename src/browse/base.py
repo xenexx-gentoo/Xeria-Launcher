@@ -1,3 +1,4 @@
+import re
 import json
 import time
 import os
@@ -12,7 +13,7 @@ from PyQt6.QtNetwork import (
 from PyQt6.QtWidgets import (
     QVBoxLayout, QHBoxLayout, QLabel, QFrame,
     QLineEdit, QListWidget, QListWidgetItem, QWidget,
-    QPushButton, QMessageBox, QStyle, QSizePolicy,
+    QPushButton, QMessageBox, QStyle, QSizePolicy, QComboBox,
     QStyledItemDelegate,
 )
 
@@ -25,7 +26,7 @@ from integration import net as http
 from ui.helpers import (
     TranslucentDialog, dialog_shell_style,
     s_glass_btn_neutral, glass_soft, glass_accent,
-    glass_border, _is_wayland,
+    glass_border, _is_wayland, s_combo,
 )
 
 from browse.common import _ICON_CACHE, IconLoader, GalleryLoader
@@ -83,6 +84,15 @@ class BrowseBase(TranslucentDialog):
         self._max_page_seen = 1
         self._has_next = False
         self._page_cache = {}
+        self._searched = False
+        self._total_hits = 0
+        self._ver_pid = None
+        self._workers = {}
+        self._dl_state = {}
+        self._installing = set()
+        self._sort = "relevance"
+        self._category = ""
+        self._cats_ptype = None
 
         self.setWindowTitle(f"{self.window_title()} - {profile.name}")
         self.resize(1180, 720)
@@ -144,7 +154,7 @@ class BrowseBase(TranslucentDialog):
         self.search.setStyleSheet(
             f"QLineEdit{{background:transparent;color:{theme.FG};"
             f"border:none;"
-            f"border-radius:8px;padding:8px 10px;"
+            f"border-radius:0px;padding:8px 10px;"
             f"font-family:'{theme.UI_FONT}';font-size:10pt}}"
             f"QLineEdit:focus{{outline:none;}}")
 
@@ -157,6 +167,41 @@ class BrowseBase(TranslucentDialog):
 
         self.search_row = row
 
+        self.filter_bar = QWidget()
+        self.filter_bar.setStyleSheet("background:transparent;")
+        fb = QHBoxLayout(self.filter_bar)
+        fb.setContentsMargins(0, 0, 0, 0)
+        fb.setSpacing(8)
+        _lbl_css = (f"color:{theme.GRAY};font-size:9pt;"
+                    f"background:transparent;")
+        sort_lbl = QLabel("Sort by")
+        sort_lbl.setStyleSheet(_lbl_css)
+        fb.addWidget(sort_lbl)
+        self.sort_box = QComboBox()
+        self.sort_box.setStyleSheet(s_combo())
+        for label, key in (("Relevance", "relevance"),
+                           ("Downloads", "downloads"),
+                           ("Follows", "follows"),
+                           ("Newest", "newest"),
+                           ("Recently updated", "updated")):
+            self.sort_box.addItem(label, key)
+        fb.addWidget(self.sort_box)
+        cat_lbl = QLabel("Category")
+        cat_lbl.setStyleSheet(_lbl_css + "padding-left:12px;")
+        fb.addWidget(cat_lbl)
+        self.cat_box = QComboBox()
+        self.cat_box.setStyleSheet(s_combo())
+        self.cat_box.setMinimumWidth(170)
+        self.cat_box.addItem("All categories", "")
+        fb.addWidget(self.cat_box)
+        fb.addStretch(1)
+        for _cb in (self.sort_box, self.cat_box):
+            _cb.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            _cb.wheelEvent = lambda e: e.ignore()
+        self.sort_box.currentIndexChanged.connect(self._on_filter_changed)
+        self.cat_box.currentIndexChanged.connect(self._on_filter_changed)
+        v.addWidget(self.filter_bar)
+
         self.search_body = self._build_search_body()
 
         self.bottom_widget = QWidget()
@@ -166,13 +211,28 @@ class BrowseBase(TranslucentDialog):
         btns.setSpacing(6)
         btns.addStretch(1)
 
+        self.version_lbl = QLabel("Version")
+        self.version_lbl.setStyleSheet(
+            f"color:{theme.GRAY};font-size:9pt;background:transparent;")
+        btns.addWidget(self.version_lbl)
+        self.version_box = QComboBox()
+        self.version_box.setStyleSheet(s_combo())
+        self.version_box.setMinimumWidth(300)
+        self.version_box.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.version_box.wheelEvent = lambda e: e.ignore()
+        self.version_box.addItem("Latest (recommended)", None)
+        btns.addWidget(self.version_box)
+        _vc = getattr(self, "_version_choice", True)
+        self.version_lbl.setVisible(_vc)
+        self.version_box.setVisible(_vc)
+
         self.install_btn = QPushButton(
             translate.t("btn.install_selected"))
         self.install_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.install_btn.setStyleSheet(
             f"QPushButton{{background:{glass_accent(160)};"
             f"color:{theme.accent_text()};"
-            f"padding:8px 20px;font-weight:400;border-radius:8px;"
+            f"padding:8px 20px;font-weight:400;border-radius:0px;"
             f"border:none;outline:none;text-align:center;}}"
             f"QPushButton:hover{{background:{glass_accent(210)};}}"
             f"QPushButton:disabled{{background:{glass_soft(80)};"
@@ -254,10 +314,10 @@ class BrowseBase(TranslucentDialog):
             Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.list.setStyleSheet(
             f"QListWidget{{background:transparent;color:{theme.FG};"
-            f"padding:0;border:none;border-radius:8px;outline:0}}"
+            f"padding:0;border:none;border-radius:0px;outline:0}}"
             f"QListWidget:focus{{outline:none;}}"
             f"QListWidget::item{{padding:0;outline:none;"
-            f"border-radius:6px;background:transparent;}}"
+            f"border-radius:0px;background:transparent;}}"
             f"QListWidget::item:focus{{outline:none;"
             f"background:{glass_accent(160)};}}"
             f"QListWidget::item:selected{{background:{glass_accent(160)};"
@@ -266,7 +326,7 @@ class BrowseBase(TranslucentDialog):
             f"outline:none;}}"
             f"QScrollBar:vertical{{background:transparent;width:6px;margin:0;}}"
             f"QScrollBar::handle:vertical{{background:{glass_border(30)};"
-            f"min-height:20px;border-radius:3px;}}"
+            f"min-height:20px;border-radius:0px;}}"
             f"QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{{height:0;}}"
             f"QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical{{background:transparent;}}"
         )
@@ -389,6 +449,8 @@ class BrowseBase(TranslucentDialog):
 
     def showEvent(self, event):
         super().showEvent(event)
+        if not self._searched:
+            QTimer.singleShot(0, self.search_now)
         if _is_wayland():
             self.search.setFocus(Qt.FocusReason.OtherFocusReason)
         else:
@@ -432,6 +494,140 @@ class BrowseBase(TranslucentDialog):
             pass
         self.log_fn(tag, msg)
 
+    def _version_filter(self):
+        return {}
+
+    def _load_versions(self, pid):
+        self._ver_pid = pid
+        self.version_box.blockSignals(True)
+        self.version_box.clear()
+        self.version_box.addItem("Latest (recommended)", None)
+        self.version_box.blockSignals(False)
+        if not pid or not getattr(self, "_version_choice", True):
+            return
+        flt = self._version_filter()
+        params = {}
+        if flt.get("loaders"):
+            params["loaders"] = json.dumps(flt["loaders"])
+        if flt.get("game_versions"):
+            params["game_versions"] = json.dumps(flt["game_versions"])
+        url = f"https://api.modrinth.com/v2/project/{pid}/version"
+        if params:
+            url += "?" + urlencode(params)
+        req = QNetworkRequest(QUrl(url))
+        req.setAttribute(
+            QNetworkRequest.Attribute.RedirectPolicyAttribute,
+            QNetworkRequest.RedirectPolicy.NoLessSafeRedirectPolicy)
+        req.setRawHeader(b"User-Agent", b"Xeria-Launcher/2.504")
+        reply = self._nam.get(req)
+        reply.finished.connect(
+            lambda r=reply, p=pid: self._on_versions(r, p))
+
+    def _on_versions(self, reply, pid):
+        status = reply.attribute(
+            QNetworkRequest.Attribute.HttpStatusCodeAttribute)
+        err = reply.error()
+        data = reply.readAll()
+        reply.deleteLater()
+        if self._deleted or pid != self._ver_pid:
+            return
+        if err != QNetworkReply.NetworkError.NoError or status != 200:
+            return
+        try:
+            vers = json.loads(bytes(data).decode("utf-8"))
+        except Exception:  # noqa: BLE001
+            return
+        if not isinstance(vers, list):
+            return
+        self.version_box.blockSignals(True)
+        for v in vers[:60]:
+            vid = v.get("id")
+            if not vid:
+                continue
+            gv = v.get("game_versions") or []
+            gtxt = ", ".join(gv[:3]) + ("..." if len(gv) > 3 else "")
+            label = (f"{v.get('version_number', '?')}  -  "
+                     f"{v.get('version_type', 'release')}  -  MC {gtxt}")
+            self.version_box.addItem(label, vid)
+        self.version_box.blockSignals(False)
+
+    def _total_pages(self):
+        if self._total_hits > 0:
+            return max(1, min(-(-self._total_hits // self.PAGE_SIZE), 200))
+        return self._max_page_seen + (1 if self._has_next else 0)
+
+    def _on_filter_changed(self, _idx=0):
+        self._sort = self.sort_box.currentData() or "relevance"
+        self._category = self.cat_box.currentData() or ""
+        self._searched = False
+        self.search_now()
+
+    def _apply_filters(self, params):
+        params = dict(params)
+        if self._sort and self._sort != "relevance":
+            params["index"] = self._sort
+        try:
+            facets = json.loads(params.get("facets") or "[]")
+        except Exception:  # noqa: BLE001
+            facets = []
+        ptype = None
+        for group in facets:
+            for x in group:
+                if str(x).startswith("project_type:"):
+                    ptype = str(x).split(":", 1)[1]
+        if self._category:
+            facets.append([f"categories:{self._category}"])
+        params["facets"] = json.dumps(facets)
+        self._ensure_categories(ptype)
+        return params
+
+    def _ensure_categories(self, ptype):
+        if not ptype or self._cats_ptype == ptype:
+            return
+        self._cats_ptype = ptype
+        req = QNetworkRequest(
+            QUrl("https://api.modrinth.com/v2/tag/category"))
+        req.setAttribute(
+            QNetworkRequest.Attribute.RedirectPolicyAttribute,
+            QNetworkRequest.RedirectPolicy.NoLessSafeRedirectPolicy)
+        req.setRawHeader(b"User-Agent", b"Xeria-Launcher/2.504")
+        reply = self._nam.get(req)
+        reply.finished.connect(
+            lambda r=reply, pt=ptype: self._on_categories(r, pt))
+
+    def _on_categories(self, reply, ptype):
+        if self._deleted:
+            try:
+                reply.deleteLater()
+            except Exception:  # noqa: BLE001, S110
+                pass
+            return
+        status = reply.attribute(
+            QNetworkRequest.Attribute.HttpStatusCodeAttribute)
+        err = reply.error()
+        data = reply.readAll()
+        reply.deleteLater()
+        if err != QNetworkReply.NetworkError.NoError or status != 200:
+            self._cats_ptype = None
+            return
+        try:
+            cats = json.loads(bytes(data).decode("utf-8"))
+        except Exception:  # noqa: BLE001
+            self._cats_ptype = None
+            return
+        names = sorted({c.get("name") for c in cats
+                        if c.get("project_type") == ptype
+                        and c.get("name")})
+        cur = self.cat_box.currentData() or ""
+        self.cat_box.blockSignals(True)
+        self.cat_box.clear()
+        self.cat_box.addItem("All categories", "")
+        for n in names:
+            self.cat_box.addItem(n.replace("-", " ").title(), n)
+        idx = self.cat_box.findData(cur)
+        self.cat_box.setCurrentIndex(max(0, idx))
+        self.cat_box.blockSignals(False)
+
     def _schedule_search(self, _):
         q = self.search.text().strip()
         if q == self._last_query:
@@ -444,20 +640,10 @@ class BrowseBase(TranslucentDialog):
             return
         self._debounce.stop()
         q = self.search.text().strip()
-        if not q:
-            self.list.clear()
-            self.results_data = []
-            self._page_cache.clear()
-            self._rows.clear()
-            self._page = 1
-            self._max_page_seen = 1
-            self._has_next = False
-            self._rebuild_pager()
-            self.detail.pid = None
-            self.detail.force_close()
+        if (self._searched and q == self._last_query
+                and not silent and self._page == 1):
             return
-        if q == self._last_query and not silent and self._page == 1:
-            return
+        self._searched = True
         self._last_query = q
         self._last_silent = silent
         self._page = 1
@@ -473,9 +659,7 @@ class BrowseBase(TranslucentDialog):
             self._render_page_from_cache(page)
             return
 
-        q = self._last_query
-        if not q:
-            return
+        q = self._last_query or ""
 
         offset = (page - 1) * self.PAGE_SIZE
         self._req_id += 1
@@ -496,6 +680,7 @@ class BrowseBase(TranslucentDialog):
             self.detail.force_close()
 
         url, params = self._search_url(q, offset)
+        params = self._apply_filters(params)
         full = f"{url}?{urlencode(params)}"
         req = QNetworkRequest(QUrl(full))
         req.setAttribute(
@@ -541,16 +726,67 @@ class BrowseBase(TranslucentDialog):
             return
         hits = self._parse_search_response(obj)
         self._page_cache[page] = list(hits)
-        if len(hits) < self.PAGE_SIZE:
-            self._has_next = False
+        self._total_hits = int(obj.get("total_hits") or 0)
+        _off = (page - 1) * self.PAGE_SIZE
+        if self._total_hits:
+            self._has_next = (_off + len(hits)) < self._total_hits
         else:
-            self._has_next = True
+            self._has_next = len(hits) >= self.PAGE_SIZE
         self._max_page_seen = max(self._max_page_seen, page)
         if not silent:
             self._log("ok", translate.t(
-                "console.results_count", n=len(hits)))
+                "console.results_count", n=self._total_hits or len(hits)))
         self._page = page
         self._render_page_from_cache(page)
+
+    _GENERIC_TITLE_WORDS = {"shaders", "shader", "mod", "api", "lib",
+                            "library", "pack"}
+    _LOADER_TOKENS = {"fabric", "forge", "neoforge", "quilt", "mc",
+                      "universal", "client", "all"}
+
+    def _installed_info(self):
+        d = self.profile.dir / self.folder_name()
+        pids, stems = set(), []
+        if not d.exists():
+            return pids, stems
+        meta = getattr(self.profile, "mods_meta", None) or {}
+        for f in d.iterdir():
+            try:
+                if not f.is_file():
+                    continue
+            except Exception:  # noqa: BLE001, S112
+                continue
+            m = meta.get(f.name) or {}
+            if m.get("project_id"):
+                pids.add(m["project_id"])
+            toks = [t for t in re.split(r"[-_+ ]+", f.stem.lower()) if t]
+            stems.append(toks)
+        return pids, stems
+
+    def _hit_installed(self, hit, info=None):
+        pids, stems = info or self._installed_info()
+        pid = hit.get("id") or hit.get("project_id")
+        if pid and pid in pids:
+            return True
+        title = [t for t in re.split(r"[^a-z0-9]+",
+                                     (hit.get("title") or "").lower()) if t]
+        if not title:
+            return False
+        for toks in stems:
+            k = 0
+            while k < len(title) and k < len(toks) and toks[k] == title[k]:
+                k += 1
+            if k == 0:
+                continue
+            if k < len(title) and not set(title[k:]) <= \
+                    self._GENERIC_TITLE_WORDS:
+                continue
+            nxt = toks[k] if k < len(toks) else None
+            if (nxt is None or nxt in self._LOADER_TOKENS
+                    or nxt[0].isdigit() or nxt[0] == "v"
+                    and len(nxt) > 1 and nxt[1].isdigit()):
+                return True
+        return False
 
     def _installed_keys(self):
         d = self.profile.dir / self.folder_name()
@@ -586,14 +822,10 @@ class BrowseBase(TranslucentDialog):
         self.list.blockSignals(True)
         self.list.clear()
         self._rows.clear()
-        installed = self._installed_keys()
+        info = self._installed_info()
 
         for h in self.results_data:
-            key = h["title"].lower().replace(" ", "")
-            is_installed = (key in installed
-                            or key.replace("_", "") in installed
-                            or key.replace(" ", "").replace("_", "")
-                                 in installed)
+            is_installed = self._hit_installed(h, info)
 
             it = QListWidgetItem()
             it.setSizeHint(QSize(0, self._row_height()))
@@ -646,13 +878,13 @@ class BrowseBase(TranslucentDialog):
                 fg = theme.accent_text()
                 b.setStyleSheet(
                     f"QPushButton{{background:{bg};color:{fg};"
-                    f"padding:0 10px;font-weight:400;border-radius:6px;"
+                    f"padding:0 10px;font-weight:400;border-radius:0px;"
                     f"border:none;outline:none;}}"
                     f"QPushButton:focus{{outline:none;}}")
             else:
                 b.setStyleSheet(
                     f"QPushButton{{background:{glass_soft(120)};"
-                    f"color:{theme.FG};padding:0 10px;border-radius:6px;"
+                    f"color:{theme.FG};padding:0 10px;border-radius:0px;"
                     f"border:none;outline:none;}}"
                     f"QPushButton:focus{{outline:none;}}"
                     f"QPushButton:hover{{background:{glass_soft(180)};}}"
@@ -663,7 +895,7 @@ class BrowseBase(TranslucentDialog):
             return b
 
         cur = self._page
-        total = self._max_page_seen + (1 if self._has_next else 0)
+        total = self._total_pages()
 
         self.pager_row.insertWidget(
             self.pager_row.count() - 1,
@@ -706,7 +938,7 @@ class BrowseBase(TranslucentDialog):
             return
         if page < 1:
             return
-        if page > self._max_page_seen + (1 if self._has_next else 0):
+        if page > self._total_pages():
             return
         if page == self._page:
             return
@@ -842,10 +1074,8 @@ class BrowseBase(TranslucentDialog):
         hit = self.results_data[row]
         pid = hit.get("id") or hit.get("project_id")
 
-        key = hit["title"].lower().replace(" ", "")
-        installed_keys = self._installed_keys()
-        installed = (key in installed_keys
-                     or key.replace("_", "") in installed_keys)
+        installed = (self._hit_installed(hit)
+                     or pid in self._installing)
         if installed:
             self.install_btn.setEnabled(False)
             self.install_btn.setText(
@@ -854,6 +1084,8 @@ class BrowseBase(TranslucentDialog):
             self.install_btn.setEnabled(True)
             self.install_btn.setText(
                 translate.t("btn.install_selected"))
+
+        self._load_versions(pid)
 
         if pid:
             try:
@@ -903,25 +1135,64 @@ class BrowseBase(TranslucentDialog):
                 self, translate.t("warn.wait"),
                 translate.t("warn.select_row"))
             return
+        pid = hit.get("id") or hit.get("project_id")
+        if pid in self._installing:
+            return
+        vid = self.version_box.currentData()
+        self._installing.add(pid)
         self.install_btn.setEnabled(False)
         self._log("info", translate.t(
             "console.installing", title=hit["title"]))
         w = Worker(lambda log, progress, progress_end:
-                   self._install(hit, progress, progress_end))
+                   self._install(hit, progress, progress_end, vid))
+        key = id(w)
+        self._workers[key] = w
         w.log.connect(self._log, Qt.ConnectionType.QueuedConnection)
         w.progress.connect(
-            lambda *a: self._log("progress", a),
+            lambda *a, k=key: self._on_dl_progress(k, a),
             Qt.ConnectionType.QueuedConnection)
         w.progress_end.connect(
-            lambda: None, Qt.ConnectionType.QueuedConnection)
-        w.done.connect(
-            lambda p: self._install_done(hit, p),
+            lambda k=key: self._on_dl_end(k),
             Qt.ConnectionType.QueuedConnection)
+        w.done.connect(
+            lambda p, h=hit, k=key: self._on_install_worker_done(k, h, p),
+            Qt.ConnectionType.QueuedConnection)
+        try:
+            w.finished.connect(
+                lambda k=key: self._workers.pop(k, None),
+                Qt.ConnectionType.QueuedConnection)
+        except Exception:  # noqa: BLE001, S110
+            pass
         self._w = w
         w.start()
 
-    def _install(self, hit, progress, progress_end):
-        picked = self.pick_download(hit)
+    def _on_dl_progress(self, key, a):
+        if self._deleted:
+            return
+        label, cur, total, _extra, speed = a
+        self._dl_state[key] = (label, cur, total, speed)
+        n = len(self._dl_state)
+        if n == 1:
+            self._log("progress", (label, cur, total, "", speed))
+            return
+        cur_sum = sum(v[1] for v in self._dl_state.values())
+        tot_sum = sum(max(v[2], v[1]) for v in self._dl_state.values())
+        self._log("progress",
+                  (f"{n} downloads", cur_sum, tot_sum, "", ""))
+
+    def _on_dl_end(self, key):
+        self._dl_state.pop(key, None)
+        if not self._dl_state and not self._deleted:
+            self._log("progress_end", None)
+
+    def _on_install_worker_done(self, key, hit, path):
+        self._dl_state.pop(key, None)
+        pid = hit.get("id") or hit.get("project_id")
+        self._installing.discard(pid)
+        self._install_done(hit, path)
+
+    def _install(self, hit, progress, progress_end, version_id=None):
+        picked = self.pick_download(hit, version_id)
         if not picked:
             self._log("warn", translate.t("console.no_compatible"))
             return None
@@ -1002,21 +1273,23 @@ class BrowseBase(TranslucentDialog):
 
     def closeEvent(self, event):
         self._deleted = True
-        w = getattr(self, "_w", None)
-        if w and w.isRunning():
+        for w in list(self._workers.values()):
             try:
-                w.log.disconnect()
-                w.done.disconnect()
-                w.progress.disconnect()
-                w.progress_end.disconnect()
-            except Exception:  # noqa: BLE001, S110
-                pass
-            try:
+                if not w.isRunning():
+                    continue
+                try:
+                    w.log.disconnect()
+                    w.done.disconnect()
+                    w.progress.disconnect()
+                    w.progress_end.disconnect()
+                except Exception:  # noqa: BLE001, S110
+                    pass
                 w.quit()
                 w.wait(2000)
             except Exception:  # noqa: BLE001, S110
                 pass
-            self._w = None
+        self._workers.clear()
+        self._w = None
         if self._search_reply is not None:
             try:
                 self._search_reply.abort()

@@ -1,8 +1,9 @@
 import platform
 from pathlib import Path
 
-from PyQt6.QtCore import Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QColor
+from PyQt6.QtCore import QSize, Qt, QTimer, QUrl, pyqtSignal
+from PyQt6.QtGui import QColor, QDesktopServices, QIcon, QImage, QPixmap
+from PyQt6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
 from PyQt6.QtWidgets import (
     QComboBox,
     QFileDialog,
@@ -23,8 +24,10 @@ from PyQt6.QtWidgets import (
 from core import hardware, theme, translate
 from core.java import find_javas
 from core.paths import IS_WIN, MC_ROOT, XERIA_ROOT
+from core.settings import detect_gpu
 from ui.helpers import (
     glass_panel,
+    glass_soft,
     s_btn,
     s_combo,
     s_entry,
@@ -34,6 +37,10 @@ from ui.helpers import (
 
 GITHUB_URL = "https://github.com/xenexx-arch/Xeria-Launcher/tree/main"
 APP_VERSION = "v2.504"
+GITHUB_ICON_URL = (
+    "https://images.icon-icons.com/3685/PNG/512/github_logo_icon_229278.png"
+)
+GITHUB_ICON_PATH = XERIA_ROOT / "cache" / "github_icon.png"
 
 
 class MenuView(QWidget):
@@ -45,6 +52,8 @@ class MenuView(QWidget):
         self.settings = settings
         self._about_labels = []
         self._about_link = None
+        self._gh_icon = None
+        self._nam = None
         self.setAutoFillBackground(False)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
 
@@ -62,7 +71,7 @@ class MenuView(QWidget):
         self.panel.setAutoFillBackground(False)
         self.panel.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.panel.setStyleSheet(
-            f"QFrame{{background:{glass_panel(50)};border:none;border-radius:14px}}"
+            f"QFrame{{background:{glass_panel(50)};border:none;border-radius:0px}}"
         )
         pv = QVBoxLayout(self.panel)
         pv.setContentsMargins(14, 14, 14, 14)
@@ -173,15 +182,9 @@ class MenuView(QWidget):
         except Exception:  # noqa: BLE001
             auto_java = ""
 
-        self.java_path = QLineEdit(stored_java)
+        self.java_path = QLineEdit(stored_java or auto_java)
         self.java_path.setStyleSheet(s_entry())
         self.java_path.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        if auto_java:
-            self.java_path.setPlaceholderText(
-                translate.t("dialog.java_auto", path=auto_java)
-            )
-        else:
-            self.java_path.setPlaceholderText(translate.t("dialog.java_autodetect"))
         jrow.addWidget(self.java_path, 1)
 
         self.find_btn = QPushButton(translate.t("btn.auto"))
@@ -196,12 +199,11 @@ class MenuView(QWidget):
         jrow.addWidget(self.br_btn)
         gj.addLayout(jrow, 0, 1)
 
-        self.default_jvm_lbl = QLabel(translate.t("menu.default_jvm"))
+        self.default_jvm_lbl = QLabel("JVM flags")
         self.default_jvm_lbl.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         gj.addWidget(self.default_jvm_lbl, 1, 0)
 
         self.default_flags = QPlainTextEdit(self.settings.get("default_jvm_flags", ""))
-        self.default_flags.setPlaceholderText(translate.t("menu.default_jvm_ph"))
         self.default_flags.setStyleSheet(s_textedit())
         self.default_flags.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.default_flags.viewport().setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -221,9 +223,13 @@ class MenuView(QWidget):
         self.gc_box.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.gc_box.setStyleSheet(s_combo())
         self.gc_box.addItems(["G1GC", "ZGC", "Parallel", "Serial"])
-        self.gc_box.setCurrentText(self.settings.get("gc", "G1GC"))
+        self.gc_box.setCurrentText(self.settings.get("gc", "ZGC"))
         gp.addWidget(self.gc_box, 0, 1)
-        gp.setRowStretch(1, 1)
+        self.gc_hint = QLabel("Preferred ZGC")
+        self.gc_hint.setProperty("hint", True)
+        self._style_hint(self.gc_hint)
+        gp.addWidget(self.gc_hint, 1, 1)
+        gp.setRowStretch(2, 1)
         self.tabs.addTab(pf, translate.t("menu.tab_perf"))
 
         ev = QWidget()
@@ -234,6 +240,14 @@ class MenuView(QWidget):
         self.env_lbl = QLabel(translate.t("menu.env_overrides"))
         self.env_lbl.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         gv.addWidget(self.env_lbl)
+        if platform.system() == "Linux":
+            self.env_hint = QLabel(
+                "Preferred for Wayland - SDL_VIDEODRIVER=wayland\n"
+                "for X11 - SDL_VIDEODRIVER=x11"
+            )
+            self.env_hint.setProperty("hint", True)
+            self._style_hint(self.env_hint)
+            gv.addWidget(self.env_hint)
         self.env = QPlainTextEdit()
         self.env.setPlaceholderText(translate.t("menu.env_ph"))
         self.env.setPlainText(self.settings.get("env_vars", ""))
@@ -294,6 +308,13 @@ class MenuView(QWidget):
         for _cb in self.findChildren(QComboBox):
             _cb.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
+    def _style_hint(self, lbl):
+        lbl.setStyleSheet(
+            f"background:transparent;color:{theme.GRAY};"
+            f'font-family:"{theme.UI_FONT}";font-size:8pt;outline:none;'
+        )
+        lbl.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+
     def _build_about(self):
         while self._about_layout.count():
             item = self._about_layout.takeAt(0)
@@ -335,7 +356,21 @@ class MenuView(QWidget):
         self._about_layout.addWidget(hw_title)
         self._about_labels.append(hw_title)
 
-        for label, value in hw.summary_lines():
+        hw_rows = []
+        try:
+            hw_rows.append(("Tier", hw.tier_label()))
+            hw_rows.append(("RAM", f"{hardware._fmt_num(hw.ram_gb)} GB"))
+            hw_rows.append(("Cores", str(hw.cpus)))
+            hw_rows.append(
+                ("Capacity", f"{hardware._fmt_num(hw.free_disk_gb)} GB")
+            )
+        except Exception:  # noqa: BLE001, S110
+            pass
+        try:
+            hw_rows.append(("GPU", hardware.gpu_label(detect_gpu())))
+        except Exception:  # noqa: BLE001, S110
+            pass
+        for label, value in hw_rows:
             lbl = QLabel(
                 f"<span style='padding-left:18px;'>"
                 f"&#8203;&#8203;&#8203;</span>"
@@ -349,28 +384,82 @@ class MenuView(QWidget):
             self._about_layout.addWidget(lbl)
             self._about_labels.append(lbl)
 
-        link = QLabel(
-            f"<b>{translate.t('menu.about_github')}:</b> "
-            f"<a href='{GITHUB_URL}' "
-            f"style='color:{theme.ACCENT};text-decoration:none;"
-            f"font-weight:normal;'>{GITHUB_URL}</a>"
-        )
-        link.setTextFormat(Qt.TextFormat.RichText)
-        link.setOpenExternalLinks(True)
-        link.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        link.setAttribute(Qt.WidgetAttribute.WA_MacShowFocusRect, False)
-        link.setStyleSheet(f"background:transparent;outline:none;color:{theme.FG};")
-        try:
-            pal = link.palette()
-            pal.setColor(pal.ColorRole.Link, QColor(theme.ACCENT))
-            link.setPalette(pal)
-        except Exception:  # noqa: BLE001, S110
-            pass
-        self._about_layout.addWidget(link)
-        self._about_link = link
-        self._about_labels.append(link)
+        btn = QPushButton("Click on me to get on github")
+        btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        btn.setIconSize(QSize(22, 22))
+        btn.setStyleSheet(s_btn(glass_soft(100), theme.FG, glass_soft(160)))
+        btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(GITHUB_URL)))
+        self._about_layout.addSpacing(10)
+        self._about_layout.addWidget(btn, 0, Qt.AlignmentFlag.AlignLeft)
+        self._about_link = btn
+        self._load_github_icon()
 
         self._about_layout.addStretch(1)
+
+    def _github_pixmap(self, pm):
+        if pm.isNull():
+            return pm
+        img = pm.toImage().convertToFormat(QImage.Format.Format_ARGB32)
+        total = 0
+        count = 0
+        for y in range(0, img.height(), 4):
+            for x in range(0, img.width(), 4):
+                c = img.pixelColor(x, y)
+                if c.alpha() > 128:
+                    total += (c.red() + c.green() + c.blue()) / 3
+                    count += 1
+        avg = total / count if count else 255
+        dark_theme = theme.current_name != "light"
+        if (dark_theme and avg < 110) or (not dark_theme and avg > 150):
+            img.invertPixels(QImage.InvertMode.InvertRgb)
+        return QPixmap.fromImage(img)
+
+    def _apply_github_icon(self, pm):
+        if pm.isNull():
+            return
+        self._gh_icon = QIcon(self._github_pixmap(pm))
+        btn = self._about_link
+        if btn is not None:
+            try:
+                btn.setIcon(self._gh_icon)
+            except RuntimeError:  # noqa: BLE001
+                pass
+
+    def _load_github_icon(self):
+        if self._gh_icon is not None:
+            if self._about_link is not None:
+                self._about_link.setIcon(self._gh_icon)
+            return
+        if GITHUB_ICON_PATH.exists():
+            self._apply_github_icon(QPixmap(str(GITHUB_ICON_PATH)))
+            return
+        if self._nam is None:
+            self._nam = QNetworkAccessManager(self)
+        req = QNetworkRequest(QUrl(GITHUB_ICON_URL))
+        req.setAttribute(
+            QNetworkRequest.Attribute.RedirectPolicyAttribute,
+            QNetworkRequest.RedirectPolicy.NoLessSafeRedirectPolicy,
+        )
+        req.setRawHeader(b"User-Agent", b"Xeria-Launcher/2.504")
+        reply = self._nam.get(req)
+        reply.finished.connect(lambda r=reply: self._on_github_icon(r))
+
+    def _on_github_icon(self, reply):
+        err = reply.error()
+        data = reply.readAll()
+        reply.deleteLater()
+        if err != QNetworkReply.NetworkError.NoError or not data:
+            return
+        pm = QPixmap()
+        if not pm.loadFromData(data) or pm.isNull():
+            return
+        try:
+            GITHUB_ICON_PATH.parent.mkdir(parents=True, exist_ok=True)
+            pm.save(str(GITHUB_ICON_PATH), "PNG")
+        except Exception:  # noqa: BLE001, S110
+            pass
+        self._apply_github_icon(pm)
 
     def hideEvent(self, event):
         for attr in ("_java_path_debounce", "_env_debounce"):
@@ -391,12 +480,15 @@ class MenuView(QWidget):
         from core import theme as _theme
 
         self.panel.setStyleSheet(
-            f"QFrame{{background:{glass_panel(50)};border:none;border-radius:14px}}"
+            f"QFrame{{background:{glass_panel(50)};border:none;border-radius:0px}}"
         )
         self.tabs.setStyleSheet(s_tabs())
         self.tabs.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.tabs.tabBar().setFocusPolicy(Qt.FocusPolicy.NoFocus)
         for w in self.findChildren(QLabel):
+            if w.property("hint"):
+                self._style_hint(w)
+                continue
             ss = w.styleSheet()
             if "link" in ss or "href" in w.text():
                 continue
@@ -407,8 +499,16 @@ class MenuView(QWidget):
             )
             w.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         for w in self.findChildren(QPushButton):
+            if w is self._about_link:
+                continue
             w.setStyleSheet(s_btn(_theme.BG2, _theme.FG, _theme.BG3))
             w.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        if self._about_link is not None:
+            self._about_link.setStyleSheet(
+                s_btn(glass_soft(100), _theme.FG, glass_soft(160))
+            )
+            self._gh_icon = None
+            self._load_github_icon()
         for w in self.findChildren(QComboBox):
             w.setStyleSheet(s_combo())
             w.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -431,13 +531,12 @@ class MenuView(QWidget):
         self.accent_lbl.setText(translate.t("menu.accent"))
         self.check_lbl.setText(translate.t("menu.check_interval"))
         self.java_lbl.setText(translate.t("menu.java"))
-        self.default_jvm_lbl.setText(translate.t("menu.default_jvm"))
+        self.default_jvm_lbl.setText("JVM flags")
         self.gc_lbl.setText(translate.t("menu.default_gc"))
         self.env_lbl.setText(translate.t("menu.env_overrides"))
         self.wrapper_lbl.setText(translate.t("menu.wrapper"))
         self.find_btn.setText(translate.t("btn.auto"))
         self.br_btn.setText(translate.t("btn.browse"))
-        self.default_flags.setPlaceholderText(translate.t("menu.default_jvm_ph"))
 
         cur_theme = self.theme_box.currentData()
         self.theme_box.blockSignals(True)

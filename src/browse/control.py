@@ -45,7 +45,192 @@ LOOKUP_WORKERS = 3
 
 def _verify_installed(path, mc_version, kind, loader):
     from instances.migrate import verify_one
-    return verify_one(path, mc_version, kind, loader)
+    if not verify_one(path, mc_version, kind, loader):
+        return False
+    if kind == "mod":
+        return _jar_mc_ok(path, mc_version)
+    return True
+
+
+import json as _json
+import re as _vre
+import zipfile as _zip
+
+
+def _vkey(v):
+    v = str(v).split("+", 1)[0].strip()
+    pre = None
+    if "-" in v:
+        v, pre = v.split("-", 1)
+    nums = []
+    for part in v.split("."):
+        m = _vre.match(r"\d+", part)
+        nums.append(int(m.group()) if m else 0)
+    while len(nums) < 4:
+        nums.append(0)
+    return (tuple(nums), 0 if pre is not None else 1, pre or "")
+
+
+def _cmp_one(ver, comp):
+    comp = comp.strip()
+    if not comp or comp == "*":
+        return True
+    m = _vre.match(r"^(>=|<=|>|<|=|\^|~)?\s*(.+)$", comp)
+    op, tgt = m.group(1) or "=", m.group(2).strip()
+    low = tgt.endswith("-")
+    tgt = tgt.rstrip("-")
+    if _vre.search(r"[xX*]", tgt):
+        base = [p for p in tgt.split(".") if p not in ("x", "X", "*")]
+        vp = str(ver).split("+", 1)[0].split("-", 1)[0].split(".")
+        return vp[:len(base)] == base
+    k_ver = _vkey(ver)
+    k_tgt = _vkey(tgt)
+    if low:
+        k_tgt = (k_tgt[0], 0, "")
+    if op == ">=":
+        return k_ver >= k_tgt
+    if op == "<=":
+        return k_ver <= k_tgt
+    if op == ">":
+        return k_ver > k_tgt
+    if op == "<":
+        return k_ver < k_tgt
+    if op == "^":
+        up = list(k_tgt[0])
+        up = (up[0] + 1, 0, 0, 0)
+        return k_ver >= k_tgt and k_ver[0] < up
+    if op == "~":
+        t = k_tgt[0]
+        up = (t[0], t[1] + 1, 0, 0)
+        return k_ver >= k_tgt and k_ver[0] < up
+    return k_ver[0] == k_tgt[0]
+
+
+def _pred_match(pred, ver):
+    try:
+        if pred is None:
+            return True
+        preds = pred if isinstance(pred, list) else [pred]
+        for p in preds:
+            if not isinstance(p, str):
+                return True
+            if all(_cmp_one(ver, c) for c in p.split()):
+                return True
+        return False
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def _read_mod_json(path):
+    try:
+        with _zip.ZipFile(path) as z:
+            names = z.namelist()
+            if "fabric.mod.json" in names:
+                return "fabric", _json.loads(
+                    z.read("fabric.mod.json").decode("utf-8", "replace"),
+                    strict=False)
+            if "quilt.mod.json" in names:
+                return "quilt", _json.loads(
+                    z.read("quilt.mod.json").decode("utf-8", "replace"),
+                    strict=False)
+    except Exception:  # noqa: BLE001
+        pass
+    return None, None
+
+
+def _jar_mc_ok(path, mc_version):
+    try:
+        kind, d = _read_mod_json(path)
+        if not d or not mc_version:
+            return True
+        if kind == "fabric":
+            return _pred_match((d.get("depends") or {}).get("minecraft"),
+                               mc_version)
+        ql = d.get("quilt_loader") or {}
+        for dep in ql.get("depends") or []:
+            if isinstance(dep, dict) and dep.get("id") == "minecraft":
+                return _pred_match(dep.get("versions"), mc_version)
+        return True
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def _mod_info(mods_dir):
+    info = {}
+    for f in mods_dir.iterdir():
+        if not (f.is_file() and f.suffix.lower() == ".jar"):
+            continue
+        kind, d = _read_mod_json(f)
+        if kind != "fabric" or not d or not d.get("id"):
+            continue
+        info[d["id"]] = (str(d.get("version", "")), d.get("name") or d["id"],
+                         d, f)
+    return info
+
+
+def _scan_conflicts(mods_dir):
+    info = _mod_info(mods_dir)
+    out = []
+    for mid, (ver, name, d, path) in info.items():
+        for dep, pred in (d.get("breaks") or {}).items():
+            if dep in info and _pred_match(pred, info[dep][0]):
+                out.append({"msg": f"{name} {ver} is incompatible with "
+                                   f"{info[dep][1]} {info[dep][0]}",
+                            "culprit": path})
+        for dep, pred in (d.get("depends") or {}).items():
+            if dep in ("minecraft", "fabricloader", "java"):
+                continue
+            if dep in info and not _pred_match(pred, info[dep][0]):
+                out.append({"msg": f"{name} {ver} needs {dep} {pred}, "
+                                   f"found {info[dep][0]}",
+                            "culprit": path})
+    return out
+
+
+def _candidate_ok(new_d, own_id, info, mc_version):
+    if not _pred_match((new_d.get("depends") or {}).get("minecraft"),
+                       mc_version):
+        return False
+    new_ver = str(new_d.get("version", ""))
+    for dep, pred in (new_d.get("breaks") or {}).items():
+        if dep != own_id and dep in info and _pred_match(pred, info[dep][0]):
+            return False
+    for dep, pred in (new_d.get("depends") or {}).items():
+        if dep in ("minecraft", "fabricloader", "java"):
+            continue
+        if dep != own_id and dep in info and not _pred_match(
+                pred, info[dep][0]):
+            return False
+    for oid, (_v, _n, od, _p) in info.items():
+        if oid == own_id:
+            continue
+        br = (od.get("breaks") or {}).get(own_id)
+        if br is not None and _pred_match(br, new_ver):
+            return False
+        dp = (od.get("depends") or {}).get(own_id)
+        if dp is not None and not _pred_match(dp, new_ver):
+            return False
+    return True
+
+
+_ONLINE_CACHE = {"t": 0.0, "ok": False}
+
+
+def _is_online(max_age=5.0):
+    import time
+    from core.paths import MODRINTH_API
+    now = time.time()
+    if now - _ONLINE_CACHE["t"] < max_age:
+        return _ONLINE_CACHE["ok"]
+    ok = False
+    try:
+        r = modrinth._s().get(f"{MODRINTH_API}/tag/loader", timeout=4)
+        ok = r is not None and r.status_code < 500
+    except Exception:  # noqa: BLE001
+        ok = False
+    _ONLINE_CACHE["t"] = now
+    _ONLINE_CACHE["ok"] = ok
+    return ok
 
 
 def _kind_label(kind):
@@ -186,6 +371,12 @@ class ControlTab(QWidget):
                             self.icon_loader.request(pid)
                         except RuntimeError:  # noqa: BLE001, S110
                             pass
+            if self.kind == "mod":
+                for p_, e_ in self._mods.items():
+                    if (e_.get("status") in ("up-to-date", "update-available")
+                            and not _jar_mc_ok(Path(p_),
+                                               self.profile.version)):
+                        e_["status"] = "incompatible"
             self._rerender()
             self._update_summary()
             QTimer.singleShot(0, self._ensure_resolved)
@@ -223,7 +414,7 @@ class ControlTab(QWidget):
             f"QPushButton{{background:{glass_accent(180)};"
             f"color:{theme.on_accent()};"
             f"padding:8px 20px;font-weight:bold;min-width:160px;"
-            f"border:1px solid {glass_accent(220)};border-radius:8px;"
+            f"border:1px solid {glass_accent(220)};border-radius:0px;"
             f"outline:none;}}"
             f"QPushButton:focus{{outline:none;}}"
             f"QPushButton:hover{{background:{glass_accent(230)};}}"
@@ -251,10 +442,10 @@ class ControlTab(QWidget):
 
         self.list.setStyleSheet(
             f"QListWidget{{background:transparent;color:{theme.FG};"
-            f"padding:0;border:none;border-radius:8px;outline:0}}"
+            f"padding:0;border:none;border-radius:0px;outline:0}}"
             f"QListWidget:focus{{outline:none;}}"
             f"QListWidget::item{{padding:0;outline:none;"
-            f"border-radius:6px;}}"
+            f"border-radius:0px;}}"
             f"QListWidget::item:focus{{outline:none;"
             f"background:transparent;}}"
             f"QListWidget::item:selected{{background:{glass_accent(90)};"
@@ -286,7 +477,7 @@ class ControlTab(QWidget):
                 f"QPushButton{{background:{glass_accent(180)};"
                 f"color:{theme.on_accent()};"
                 f"padding:8px 20px;font-weight:bold;min-width:160px;"
-                f"border:1px solid {glass_accent(220)};border-radius:8px;"
+                f"border:1px solid {glass_accent(220)};border-radius:0px;"
                 f"outline:none;}}"
                 f"QPushButton:focus{{outline:none;}}"
                 f"QPushButton:hover{{background:{glass_accent(230)};}}"
@@ -295,10 +486,10 @@ class ControlTab(QWidget):
 
             self.list.setStyleSheet(
                 f"QListWidget{{background:transparent;color:{theme.FG};"
-                f"padding:0;border:none;border-radius:8px;outline:0}}"
+                f"padding:0;border:none;border-radius:0px;outline:0}}"
                 f"QListWidget:focus{{outline:none;}}"
                 f"QListWidget::item{{padding:0;outline:none;"
-                f"border-radius:6px;}}"
+                f"border-radius:0px;}}"
                 f"QListWidget::item:focus{{outline:none;"
                 f"background:transparent;}}"
                 f"QListWidget::item:selected{{background:{glass_accent(90)};"
@@ -409,6 +600,11 @@ class ControlTab(QWidget):
                     "busy": False,
                     "icon_pixmap": prev_icons.get(key),
                 }
+                if (self.kind == "mod"
+                        and entry["status"] in ("up-to-date",
+                                                "update-available")
+                        and not _jar_mc_ok(f, self.profile.version)):
+                    entry["status"] = "incompatible"
                 self._mods[key] = entry
             self._rerender()
             self._update_summary()
@@ -444,6 +640,11 @@ class ControlTab(QWidget):
                 return
 
             self._sync_running = True
+            try:
+                self.log_fn("info", f"Synchronizing {len(entries)} "
+                            f"{self.label} for {self.profile.version}...")
+            except Exception:  # noqa: BLE001, S110
+                pass
             for _, entry in entries:
                 entry["busy"] = True
                 if entry["status"] == "unchecked":
@@ -458,7 +659,8 @@ class ControlTab(QWidget):
                 lambda *a: self._on_sync_progress(*a),
                 Qt.ConnectionType.QueuedConnection)
             w.progress_end.connect(
-                lambda: None, Qt.ConnectionType.QueuedConnection)
+                lambda: self.log_fn("progress_end", None),
+                Qt.ConnectionType.QueuedConnection)
             self._track(w, on_done=self._sync_all_done)
             w.start()
         except RuntimeError:  # noqa: BLE001, S110
@@ -469,6 +671,7 @@ class ControlTab(QWidget):
             if self._deleted:
                 return
             self.summary.setText(f"{label} {cur}/{total}")
+            self.log_fn("progress", (label, cur, total, "", ""))
         except RuntimeError:  # noqa: BLE001, S110
             pass
 
@@ -478,40 +681,18 @@ class ControlTab(QWidget):
         mc_version = self.profile.version
         kind = self.kind
 
-        cleanup_total = len(entries)
-        if cleanup_total:
-            progress("cleanup", 0, cleanup_total, "", "")
-        removed_paths = []
-        for i, (path, entry) in enumerate(entries, 1):
-            p = Path(path)
-            if not p.exists():
-                continue
-            if not _verify_installed(p, mc_version, kind, loader):
-                try:
-                    p.unlink()
-                    removed_paths.append(path)
-                    log("warn", translate.t(
-                        "console.removed_incompat",
-                        name=entry["filename"], version=mc_version))
-                except Exception as e:  # noqa: BLE001
-                    log("error", translate.t(
-                        "console.remove_failed",
-                        name=entry["filename"], err=e))
-            progress("cleanup", i, cleanup_total, entry["filename"], "")
-        progress_end()
-
-        for path in removed_paths:
-            entry = self._mods.get(path)
-            if entry is not None:
-                entry["status"] = "removed"
-                entry["busy"] = False
+        if not _is_online(max_age=0):
+            log("warn", "No connection to Modrinth - sync cancelled, "
+                "nothing was changed or removed.")
+            for _p, e in entries:
+                e["busy"] = False
+                if e.get("status") == "checking":
+                    e["status"] = "unchecked"
+            return None
 
         remaining = [(p, e) for p, e in entries if Path(p).exists()]
 
-        need_resolve = []
-        for path, entry in remaining:
-            if not entry.get("url") or not entry.get("project_id"):
-                need_resolve.append((path, entry))
+        need_resolve = list(remaining)
 
         if need_resolve:
             progress("resolving", 0, len(need_resolve), "", "")
@@ -521,7 +702,9 @@ class ControlTab(QWidget):
                 meta = _m.resolve_mods_parallel(
                     paths_only, mc_version, kind,
                     loader if kind == "mod" else None,
-                    workers=LOOKUP_WORKERS)
+                    workers=LOOKUP_WORKERS,
+                    progress=lambda d, t: progress(
+                        "checking", d, t, "", ""))
                 for path, entry in need_resolve:
                     r = meta.get(entry["filename"])
                     if not r:
@@ -535,12 +718,10 @@ class ControlTab(QWidget):
                         r.get("author") or entry["author"])
                     entry["current_ver"] = (
                         r.get("version_number") or entry["current_ver"])
-                    entry["latest_ver"] = (
-                        r.get("latest_version") or entry["latest_ver"])
-                    entry["url"] = (
-                        r.get("latest_url") or entry["url"])
+                    entry["latest_ver"] = r.get("latest_version", "")
+                    entry["url"] = r.get("latest_url", "")
                     entry["target_name"] = (
-                        r.get("latest_filename") or entry["target_name"])
+                        r.get("latest_filename") or entry["filename"])
                     entry["status"] = (
                         r.get("status") or entry["status"])
             except Exception as e:  # noqa: BLE001
@@ -556,7 +737,10 @@ class ControlTab(QWidget):
                 continue
             if (entry["current_ver"] == entry["latest_ver"]
                     and entry["current_ver"]):
-                entry["status"] = "up-to-date"
+                if kind == "mod" and not _jar_mc_ok(Path(path), mc_version):
+                    entry["status"] = "no-update-available"
+                else:
+                    entry["status"] = "up-to-date"
                 entry["busy"] = False
                 continue
             to_download.append((path, entry))
@@ -564,51 +748,72 @@ class ControlTab(QWidget):
         total = len(to_download)
         if not total:
             progress_end()
+            self._quarantine_leftovers(remaining, mc_version, kind,
+                                       loader, log)
+            self._report_conflicts(mods_dir, kind, log, mc_version, loader)
             return 0
+
+        groups = {}
+        for item in to_download:
+            groups.setdefault(item[1]["target_name"].lower(), []).append(item)
+        group_list = list(groups.values())
+        total = len(group_list)
 
         progress("syncing", 0, total, "", "")
         synced = 0
         done_count = 0
 
-        def one_download(item):
-            path, entry = item
-            old = Path(path)
+        def one_download(group):
+            import threading
+            path, entry = group[0]
             target = mods_dir / entry["target_name"]
-            tmp = target.with_suffix(target.suffix + ".part")
+            tmp = target.with_name(
+                f"{target.name}.{threading.get_ident()}.part")
             log("info", translate.t(
                 "console.installing", title=entry["title"]))
             try:
-                with http.stream("GET", entry["url"]) as r:
-                    r.raise_for_status()
-                    with open(tmp, "wb") as f:
-                        for chunk in r.iter_bytes(65536):
-                            f.write(chunk)
-                if not _verify_installed(tmp, mc_version, kind, loader):
+                have = (target.exists()
+                        and _verify_installed(target, mc_version, kind,
+                                              loader))
+                if not have:
+                    with http.stream("GET", entry["url"]) as r:
+                        r.raise_for_status()
+                        with open(tmp, "wb") as f:
+                            for chunk in r.iter_bytes(65536):
+                                f.write(chunk)
+                    if not _verify_installed(tmp, mc_version, kind, loader):
+                        try:
+                            tmp.unlink()
+                        except Exception:  # noqa: BLE001, S110
+                            pass
+                        for _p, e in group:
+                            e["status"] = "no-update-available"
+                            e["busy"] = False
+                        log("warn", translate.t(
+                            "console.removed_incompat",
+                            name=entry["target_name"], version=mc_version))
+                        return False, entry
+                    tmp.replace(target)
+                for i, (old_path, e) in enumerate(group):
+                    old = Path(old_path)
                     try:
-                        tmp.unlink()
-                    except Exception:  # noqa: BLE001, S110
-                        pass
-                    entry["status"] = "no-update-available"
-                    entry["busy"] = False
-                    log("warn", translate.t(
-                        "console.removed_incompat",
-                        name=entry["target_name"], version=mc_version))
-                    return False, entry
-                if old.exists() and old.resolve() != target.resolve():
-                    try:
-                        old.unlink()
-                    except Exception as e:  # noqa: BLE001
-                        log("warn", str(e))
-                tmp.replace(target)
-                entry["status"] = "up-to-date"
-                entry["current_ver"] = entry["latest_ver"]
-                entry["filename"] = target.name
-                entry["busy"] = False
+                        if old.exists() and old.resolve() != target.resolve():
+                            old.unlink()
+                    except Exception as ex_:  # noqa: BLE001
+                        log("warn", str(ex_))
+                    e["busy"] = False
+                    if i == 0:
+                        e["status"] = "up-to-date"
+                        e["current_ver"] = e["latest_ver"]
+                        e["filename"] = target.name
+                    else:
+                        e["status"] = "removed"
                 return True, entry
             except Exception as e:  # noqa: BLE001
                 log("error", str(e))
-                entry["status"] = "error"
-                entry["busy"] = False
+                for _p, en in group:
+                    en["status"] = "error"
+                    en["busy"] = False
                 try:
                     if tmp.exists():
                         tmp.unlink()
@@ -617,7 +822,7 @@ class ControlTab(QWidget):
                 return False, entry
 
         with ThreadPoolExecutor(max_workers=DOWNLOAD_WORKERS) as ex:
-            futures = [ex.submit(one_download, it) for it in to_download]
+            futures = [ex.submit(one_download, g) for g in group_list]
             for fut in as_completed(futures):
                 ok, entry = fut.result()
                 if ok:
@@ -627,7 +832,133 @@ class ControlTab(QWidget):
                          entry["filename"], "")
 
         progress_end()
+        self._quarantine_leftovers(remaining, mc_version, kind, loader, log)
+        self._report_conflicts(mods_dir, kind, log, mc_version, loader)
         return synced
+
+    def _report_conflicts(self, mods_dir, kind, log, mc_version=None,
+                          loader=None):
+        if kind != "mod":
+            return
+        try:
+            if mc_version and _is_online(max_age=0):
+                self._auto_fix_conflicts(mods_dir, mc_version, loader, log)
+            for c in _scan_conflicts(mods_dir):
+                log("warn", "Conflict: " + c["msg"])
+        except Exception:  # noqa: BLE001, S110
+            pass
+
+    def _auto_fix_conflicts(self, mods_dir, mc_version, loader, log):
+        tried = set()
+        for _round in range(4):
+            conflicts = [c for c in _scan_conflicts(mods_dir)
+                         if c["culprit"] not in tried]
+            if not conflicts:
+                return
+            c = conflicts[0]
+            tried.add(c["culprit"])
+            if self._fix_conflict(c, mods_dir, mc_version, loader, log):
+                tried.clear()
+
+    def _fix_conflict(self, c, mods_dir, mc_version, loader, log):
+        culprit = c["culprit"]
+        entry = None
+        for p_, e_ in self._mods.items():
+            if Path(p_) == culprit or e_.get("filename") == culprit.name:
+                entry = e_
+                break
+        pid = entry.get("project_id") if entry else None
+        if not pid:
+            try:
+                import hashlib as _h
+                sha1 = _h.sha1(culprit.read_bytes()).hexdigest()
+                pi = modrinth.project_from_hash(sha1)
+                pid = pi.get("project_id") if pi else None
+            except Exception:  # noqa: BLE001
+                pid = None
+            if entry is None:
+                entry = {}
+        if not pid:
+            log("warn", f"Cannot identify {culprit.name} on Modrinth.")
+            return False
+        log("info", f"Conflict: {c['msg']} - looking for a fitting version...")
+        info = _mod_info(mods_dir)
+        own_id = None
+        for mid, v in info.items():
+            if v[3] == culprit:
+                own_id = mid
+        if own_id is None:
+            return False
+        versions = modrinth.list_versions(pid)
+        cands = [v for v in versions
+                 if modrinth._version_compatible(v, mc_version, "mod",
+                                                 loader)]
+        checked = 0
+        for v in cands:
+            prim = modrinth._primary_file(v)
+            if not prim or prim["filename"] == culprit.name:
+                continue
+            if checked >= 8:
+                break
+            checked += 1
+            tmp = mods_dir / (prim["filename"] + ".fix.part")
+            try:
+                with http.stream("GET", prim["url"]) as r:
+                    r.raise_for_status()
+                    with open(tmp, "wb") as f:
+                        for chunk in r.iter_bytes(65536):
+                            f.write(chunk)
+                _k, nd = _read_mod_json(tmp)
+                if not nd or not _candidate_ok(nd, own_id, info, mc_version):
+                    tmp.unlink()
+                    continue
+                target = mods_dir / prim["filename"]
+                tmp.replace(target)
+                if culprit.exists() and culprit != target:
+                    culprit.unlink()
+                entry["filename"] = target.name
+                entry["current_ver"] = v.get("version_number", "")
+                log("ok", f"Fixed: replaced {culprit.name} with "
+                    f"{target.name}")
+                return True
+            except Exception as e:  # noqa: BLE001
+                log("error", str(e))
+                try:
+                    if tmp.exists():
+                        tmp.unlink()
+                except Exception:  # noqa: BLE001, S110
+                    pass
+        log("warn", f"No fitting version of {culprit.name} found.")
+        return False
+
+    def _quarantine_leftovers(self, remaining, mc_version, kind, loader, log):
+        import shutil
+        qdir = self.profile.dir / f"{self.folder}_incompatible"
+        for path, entry in remaining:
+            p = Path(path)
+            if not p.exists():
+                continue
+            if entry.get("status") not in ("no-update-available",
+                                           "not-on-modrinth"):
+                continue
+            if _verify_installed(p, mc_version, kind, loader):
+                continue
+            if not _is_online(max_age=0):
+                continue
+            try:
+                qdir.mkdir(parents=True, exist_ok=True)
+                dest = qdir / p.name
+                n = 1
+                while dest.exists():
+                    dest = qdir / f"{p.stem}.{n}{p.suffix}"
+                    n += 1
+                shutil.move(str(p), str(dest))
+                entry["status"] = "removed"
+                entry["busy"] = False
+                log("warn", f"{entry['filename']}: no version for "
+                    f"{mc_version} - moved to {qdir.name}/ (not deleted)")
+            except Exception as e:  # noqa: BLE001
+                log("error", str(e))
 
     def _sync_all_done(self, synced):
         try:
@@ -1010,6 +1341,8 @@ class ControlTab(QWidget):
             return translate.t("control.not_actual"), theme.GRAY
         if status == "not-on-modrinth":
             return translate.t("control.badge_not_modrinth"), theme.GRAY
+        if status == "incompatible":
+            return "Incompatible", theme.RED
         if status == "removed":
             return translate.t("control.badge_removed"), theme.RED
         if status == "error":

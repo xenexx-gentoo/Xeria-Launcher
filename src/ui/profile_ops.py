@@ -63,6 +63,9 @@ class ProfileOps:
                     with contextlib.suppress(Exception):
                         f.unlink()
 
+        _cur = getattr(self, "current_profile", None)
+        _prev_name = getattr(_cur, "name", None) if _cur is not None else None
+
         self.plist.blockSignals(True)
         self.plist.clear()
         self.plist.setSpacing(self.ROW_GAP)
@@ -177,7 +180,13 @@ class ProfileOps:
                 )
 
         if self.profiles:
-            self.plist.setCurrentRow(0)
+            _row = 0
+            if _prev_name:
+                for _i, _p in enumerate(self._row_map):
+                    if _p.name == _prev_name:
+                        _row = _i
+                        break
+            self.plist.setCurrentRow(_row)
         else:
             self.current_profile = None
             self._update_card()
