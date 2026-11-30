@@ -1,4 +1,5 @@
-<img src="/src/icons/xeria.jpg" width="50" height="50"> Fair Minecraft Launcher. Too fair.
+<img src="/src/icons/xeria.jpg" width="50" height="50">
+Fair Minecraft Launcher. Too fair.
 Written on Python, no advanced functions.
 
 Why would you choose Xeria Launcher?
